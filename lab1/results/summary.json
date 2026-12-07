@@ -1,0 +1,212 @@
+{
+  "n_rows": 17898,
+  "n_features": 8,
+  "missing": 0,
+  "duplicates": 0,
+  "class_counts": {
+    "шум": 16259,
+    "пульсар": 1639
+  },
+  "pulsar_share": 0.09157447759526204,
+  "n_train": 14318,
+  "n_test": 3580,
+  "train_pulsar": 1311,
+  "test_pulsar": 328,
+  "negative_counts": {
+    "profile_mean": 0,
+    "profile_std": 0,
+    "profile_kurtosis": 3898,
+    "profile_skewness": 6850,
+    "dmsnr_mean": 0,
+    "dmsnr_std": 0,
+    "dmsnr_kurtosis": 574,
+    "dmsnr_skewness": 1139
+  },
+  "medians": {
+    "profile_mean": {
+      "шум": 117.257812,
+      "пульсар": 54.296875
+    },
+    "profile_std": {
+      "шум": 47.485648,
+      "пульсар": 37.341297
+    },
+    "profile_kurtosis": {
+      "шум": 0.186665,
+      "пульсар": 2.961258
+    },
+    "profile_skewness": {
+      "шум": 0.124107,
+      "пульсар": 11.609644
+    },
+    "dmsnr_mean": {
+      "шум": 2.635452,
+      "пульсар": 33.494983
+    },
+    "dmsnr_std": {
+      "шум": 17.61842,
+      "пульсар": 59.367088
+    },
+    "dmsnr_kurtosis": {
+      "шум": 8.76001,
+      "пульсар": 1.918327
+    },
+    "dmsnr_skewness": {
+      "шум": 90.674592,
+      "пульсар": 2.585145
+    }
+  },
+  "chosen_params": {
+    "kNN": {
+      "model__n_neighbors": 3
+    },
+    "decision tree": {
+      "max_depth": 5
+    },
+    "SVM": {
+      "model__C": 100.0,
+      "model__gamma": 0.1
+    },
+    "random forest": {},
+    "AdaBoost": {}
+  },
+  "best_model": "random forest",
+  "metrics": [
+    {
+      "model": "baseline",
+      "accuracy": 0.90838,
+      "macro_f1": 0.475995,
+      "weighted_f1": 0.864769,
+      "pulsar_precision": 0.0,
+      "pulsar_recall": 0.0,
+      "pulsar_f1": 0.0,
+      "confusion_matrix": [
+        [
+          3252,
+          0
+        ],
+        [
+          328,
+          0
+        ]
+      ],
+      "fit_seconds": null,
+      "cv_macro_f1": null
+    },
+    {
+      "model": "kNN",
+      "accuracy": 0.980168,
+      "macro_f1": 0.938479,
+      "weighted_f1": 0.979842,
+      "pulsar_precision": 0.921311,
+      "pulsar_recall": 0.856707,
+      "pulsar_f1": 0.887836,
+      "confusion_matrix": [
+        [
+          3228,
+          24
+        ],
+        [
+          47,
+          281
+        ]
+      ],
+      "fit_seconds": 1.97,
+      "cv_macro_f1": 0.9293
+    },
+    {
+      "model": "decision tree",
+      "accuracy": 0.978771,
+      "macro_f1": 0.932703,
+      "weighted_f1": 0.97818,
+      "pulsar_precision": 0.934483,
+      "pulsar_recall": 0.82622,
+      "pulsar_f1": 0.877023,
+      "confusion_matrix": [
+        [
+          3233,
+          19
+        ],
+        [
+          57,
+          271
+        ]
+      ],
+      "fit_seconds": 0.2,
+      "cv_macro_f1": 0.9318
+    },
+    {
+      "model": "SVM",
+      "accuracy": 0.980726,
+      "macro_f1": 0.939695,
+      "weighted_f1": 0.980323,
+      "pulsar_precision": 0.93311,
+      "pulsar_recall": 0.85061,
+      "pulsar_f1": 0.889952,
+      "confusion_matrix": [
+        [
+          3232,
+          20
+        ],
+        [
+          49,
+          279
+        ]
+      ],
+      "fit_seconds": 3.65,
+      "cv_macro_f1": 0.9351
+    },
+    {
+      "model": "random forest",
+      "accuracy": 0.981006,
+      "macro_f1": 0.941329,
+      "weighted_f1": 0.980736,
+      "pulsar_precision": 0.922078,
+      "pulsar_recall": 0.865854,
+      "pulsar_f1": 0.893082,
+      "confusion_matrix": [
+        [
+          3228,
+          24
+        ],
+        [
+          44,
+          284
+        ]
+      ],
+      "fit_seconds": 0.32,
+      "cv_macro_f1": null
+    },
+    {
+      "model": "AdaBoost",
+      "accuracy": 0.979888,
+      "macro_f1": 0.936431,
+      "weighted_f1": 0.97936,
+      "pulsar_precision": 0.938356,
+      "pulsar_recall": 0.835366,
+      "pulsar_f1": 0.883871,
+      "confusion_matrix": [
+        [
+          3234,
+          18
+        ],
+        [
+          54,
+          274
+        ]
+      ],
+      "fit_seconds": 0.86,
+      "cv_macro_f1": null
+    }
+  ],
+  "feature_importance": {
+    "profile_mean": 0.17627602142735674,
+    "profile_std": 0.05329845583955552,
+    "profile_kurtosis": 0.34665989236315126,
+    "profile_skewness": 0.19461035634846932,
+    "dmsnr_mean": 0.06729582924401085,
+    "dmsnr_std": 0.07072470100869542,
+    "dmsnr_kurtosis": 0.04263808687259562,
+    "dmsnr_skewness": 0.048496656896165224
+  }
+}
