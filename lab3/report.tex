@@ -1,0 +1,271 @@
+\input{preamble.tex}
+\begin{document}
+
+\begin{titlepage}
+\thispagestyle{empty}
+\begin{center}
+НАЦІОНАЛЬНИЙ ТЕХНІЧНИЙ УНІВЕРСИТЕТ УКРАЇНИ\\[0.35em]
+«КИЇВСЬКИЙ ПОЛІТЕХНІЧНИЙ ІНСТИТУТ\\
+імені Ігоря СІКОРСЬКОГО»\\[1.1em]
+Навчально-науковий фізико-технічний інститут\\
+Кафедра математичних методів захисту інформації
+\end{center}
+
+\vspace{2.4cm}
+\begin{center}
+{\large\bfseries ЗВІТ}\\[1em]
+з лабораторної роботи №\,3\\[0.9em]
+{\large\bfseries «Нейронні мережі для табличних даних,\\ зображень і текстів»}
+\end{center}
+
+\vspace{2.2cm}
+\begin{flushright}
+\begin{minipage}{0.62\textwidth}
+Виконав:\\
+студент групи ФІ-62МН\\
+Мельник Євгеній
+\end{minipage}
+\end{flushright}
+
+\vfill
+\begin{center}
+Київ~---~2026
+\end{center}
+\end{titlepage}
+\setcounter{page}{2}
+
+\section{Мета роботи}
+
+Мета роботи~--- побудувати й навчити в PyTorch~\cite{pytorch} нейронні мережі для трьох типів даних, простежити процес навчання за learning curves і порівняти нейромережеві підходи з класичними алгоритмами з попередніх лабораторних.
+
+Файл \texttt{lab3\_neural\_networks.ipynb} містить код, числові результати і графіки. Навчання виконано на GPU NVIDIA RTX~4070~Ti, PyTorch~2.15. Для відтворюваності зафіксовано seeds і ввімкнено детерміновані алгоритми cuDNN.
+
+Для всіх мереж використано один цикл навчання. Після кожної епохи модель перевіряється на validation, а в історію записуються train loss, validation loss і accuracy. Після навчання модель повертається до ваг епохи з найменшим validation loss. Навчання зупиняється, якщо validation loss не покращувався задану кількість епох (early stopping). Train loss рахується як середнє по батчах під час епохи, з увімкненими dropout і аугментацією.
+
+\section{Повнозв’язана мережа на HTRU2}
+
+\subsection{Дані і архітектура}
+
+Використано набір HTRU2 з лабораторної роботи №\,1~\cite{lyondata}: 17\,898 кандидатів у пульсари, вісім вибіркових моментів, частка пульсарів $9{,}2\%$. Test той самий, що в лабораторній №\,1: стратифіковано $20\%$, \texttt{random\_state}~$=42$. З решти ще $15\%$ відкладено як validation. У train 12\,170 рядків, у validation~--- 2\,148, у test~--- 3\,580. \texttt{StandardScaler} навчено лише на train.
+
+Мережа: 8 входів~$\to$~64~$\to$~32~$\to$~1 вихід, між шарами ReLU і dropout~$0{,}2$~\cite{dropout}, разом 2\,689 параметрів. Вихід~--- один logit $z$, втрати~--- binary cross-entropy
+\[
+L=-\bigl[y\ln\sigma(z)+(1-y)\ln\bigl(1-\sigma(z)\bigr)\bigr],\qquad \sigma(z)=\frac{1}{1+e^{-z}}.
+\]
+Клас~1 передбачається при $z>0$, тобто при ймовірності більше $0{,}5$, як і в лабораторній №\,1. Класи не перезважуються. Оптимізатор AdamW~\cite{adamw}, learning rate $10^{-3}$, weight decay $10^{-4}$, батч 256, максимум 300 епох, early stopping із \texttt{patience}~$=30$.
+
+\subsection{Learning curves і перенавчання}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/mlp_learning_curves.png}
+\caption{Learning curves MLP 64–32 і свідомо надмірної MLP 3$\times$512}\label{fig:mlpcurves}
+\end{figure}
+
+У MLP 64–32 криві train і validation loss майже збігаються (рис.~\ref{fig:mlpcurves}, ліворуч). Обидві різко падають за перші п’ять епох і виходять на плато близько $0{,}065$. Мінімум validation loss досягнуто на 100-й епосі, early stopping зупинив навчання на 130-й. Перенавчання немає: мережа мала, а dropout, weight decay і early stopping її стримують.
+
+Для порівняння навчено свідомо надмірну мережу: три шари по 512 нейронів, 530 тис. параметрів, без dropout, weight decay і early stopping, 300 епох (рис.~\ref{fig:mlpcurves}, праворуч). Її validation loss мінімальний уже на 12-й епосі ($0{,}066$). Далі train loss прямує до нуля ($0{,}003$ на 300-й епосі), а validation loss зростає в $5{,}5$ раза, до $0{,}36$. Мережа запам’ятовує train і стає надмірно впевненою в помилкових відповідях. Accuracy на validation при цьому падає лише з $0{,}980$ до $0{,}973$: вона не враховує впевненості, тож learning curves показують перенавчання раніше і чіткіше.
+
+\subsection{Порівняння з класичними моделями}
+
+Від seed залежать початкові ваги, порядок батчів і dropout, тому MLP навчено з п’ятьма seeds. Метрики класичних моделей узято з результатів лабораторної №\,1 на тому самому test.
+
+\begin{table}[ht]
+\centering
+\footnotesize
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Модель & Accuracy & macro-F1 & Precision & Recall & F1 \\
+\midrule
+random forest & 0{,}9810 & 0{,}9413 & 0{,}9221 & 0{,}8659 & 0{,}8931 \\
+SVM & 0{,}9807 & 0{,}9397 & 0{,}9331 & 0{,}8506 & 0{,}8900 \\
+MLP, середнє 5 seeds & 0{,}9802 & 0{,}9387 & 0{,}9175 & 0{,}8610 & 0{,}8883 \\
+kNN & 0{,}9802 & 0{,}9385 & 0{,}9213 & 0{,}8567 & 0{,}8878 \\
+AdaBoost & 0{,}9799 & 0{,}9364 & 0{,}9384 & 0{,}8354 & 0{,}8839 \\
+decision tree & 0{,}9788 & 0{,}9327 & 0{,}9345 & 0{,}8262 & 0{,}8770 \\
+\bottomrule
+\end{tabular}
+\caption{MLP і класичні моделі лабораторної №\,1 на test. Три останні стовпці~--- клас пульсара}\label{tab:mlp}
+\end{table}
+
+MLP дає macro-F1 $0{,}9387\pm0{,}0036$, від $0{,}936$ до $0{,}944$ залежно від seed (табл.~\ref{tab:mlp}). Це на рівні kNN і SVM, вище за decision tree і AdaBoost і на $0{,}003$ нижче за random forest~--- у межах розкиду між seeds. Recall пульсара той самий, близько $0{,}86$: з 328 пульсарів test пропускаються 42–49. Нейронна мережа тут переваги не дає. Вісім моментів уже інформативні, межа між класами проста, і якість обмежують дані, а не модель. Random forest досягає того самого без підбору архітектури, learning rate і кількості епох.
+
+\section{Згорткові мережі на Galaxy10 DECaLS}
+
+\subsection{Датасет}
+
+Galaxy10 DECaLS~\cite{galaxy10}~--- 17\,736 кольорових зображень галактик $256\times256$ з оглядів DESI Legacy Imaging Surveys у фільтрах g, r, z. Мітки~--- морфологічні класи проєкту Galaxy Zoo, де галактики класифікували волонтери~\cite{walmsley}. Класів 10 (табл.~\ref{tab:galaxy}), найменший~--- сигароподібні галактики, 334 зображення. Для навчання зображення зменшено до $128\times128$ фільтром Lanczos. Поділ стратифікований: $70\%$ train (12\,415), $15\%$ validation (2\,660), $15\%$ test (2\,661). Через дисбаланс головна метрика~--- macro-F1.
+
+\begin{table}[ht]
+\centering
+\footnotesize
+\begin{tabular}{@{}rlr@{\qquad}rlr@{}}
+\toprule
+№ & Клас & Зображень & № & Клас & Зображень \\
+\midrule
+0 & Disturbed & 1\,081 & 5 & Barred Spiral & 2\,043 \\
+1 & Merging & 1\,853 & 6 & Unbarred Tight Spiral & 1\,829 \\
+2 & Round Smooth & 2\,645 & 7 & Unbarred Loose Spiral & 2\,628 \\
+3 & In-between Round Smooth & 2\,027 & 8 & Edge-on without Bulge & 1\,423 \\
+4 & Cigar Shaped Smooth & 334 & 9 & Edge-on with Bulge & 1\,873 \\
+\bottomrule
+\end{tabular}
+\caption{Класи Galaxy10 DECaLS}\label{tab:galaxy}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/galaxy_examples.png}
+\caption{По чотири випадкові приклади кожного класу}\label{fig:galaxies}
+\end{figure}
+
+Аугментація: кожне зображення train на кожній епосі випадково повертається на 0°, 90°, 180° або 270° і з імовірністю $0{,}5$ віддзеркалюється. У галактики немає «верху», тож клас не змінюється, а повороти на кратні 90° точні, без інтерполяції.
+
+\subsection{Моделі}
+
+\textit{Проста CNN з нуля}~--- три згорткові блоки (згортка $5\times5$, BatchNorm~\cite{batchnorm}, ReLU, max pooling $2\times2$) з 32, 64 і 128 фільтрами, adaptive average pooling до $4\times4$ і повнозв’язаний класифікатор $2048\to128\to10$ з dropout~$0{,}3$. Разом 523 тис. параметрів.
+
+\textit{ResNet18}~\cite{resnet}, попередньо навчена на ImageNet~\cite{imagenet}: 11,2~млн параметрів. Останній шар $512\to1000$ замінено на $512\to10$, донавчається вся мережа з learning rate $3\cdot10^{-4}$ замість $10^{-3}$, щоб не зруйнувати попередньо навчені ваги. Вхід нормується середнім і std ImageNet.
+
+Проста CNN відрізняється від pretrained ResNet18 і архітектурою, і попереднім навчанням. Щоб розділити ці ефекти, як контроль навчено ще й \textit{ResNet18 з нуля}. Для всіх трьох однакові поділ, аугментація, батч 64, AdamW з weight decay $10^{-4}$, максимум 60 епох, early stopping із \texttt{patience}~$=10$ і зменшення learning rate вдвічі, коли validation loss три епохи не покращується.
+
+\subsection{Результати}
+
+\begin{table}[ht]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+ & CNN з нуля & ResNet18 pretrained & ResNet18 з нуля \\
+\midrule
+test macro-F1 & 0{,}763 & \textbf{0{,}811} & 0{,}798 \\
+test accuracy & 0{,}790 & \textbf{0{,}831} & 0{,}825 \\
+val accuracy після 1-ї епохи & 0{,}38 & \textbf{0{,}72} & 0{,}45 \\
+епох до $95\%$ найкращої val accuracy & 36 & \textbf{5} & 22 \\
+найкраща епоха за val loss & 56 з 60 & \textbf{12} & 27 \\
+час навчання, с & 324 & \textbf{97} & 159 \\
+\bottomrule
+\end{tabular}
+\caption{Порівняння трьох згорткових мереж}\label{tab:cnn}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/cnn_learning_curves.png}
+\caption{Learning curves трьох згорткових мереж}\label{fig:cnncurves}
+\end{figure}
+
+Pretrained ResNet18 найкраща: macro-F1 $0{,}811$ проти $0{,}763$ у простої CNN (табл.~\ref{tab:cnn}). Контрольна ResNet18 з нуля показує, що більша частина різниці ($0{,}763\to0{,}798$) походить від архітектури, а попереднє навчання додає ще $0{,}014$. Головна перевага попереднього навчання~--- швидкість. Після першої епохи pretrained модель має validation accuracy $0{,}72$ проти $0{,}38$ і $0{,}45$ у мереж з нуля. $95\%$ найкращої якості вона досягає за 5 епох замість 22 і 36. Ознаки ImageNet~--- краї, текстури, дуги, плями~--- корисні й для галактик, і мережі лишається їх підлаштувати.
+
+Learning curves трьох мереж різні (рис.~\ref{fig:cnncurves}). У простої CNN train loss увесь час вищий за validation loss: аугментація і dropout ускладнюють навчання. Обидві криві спадають до кінця, найкраща епоха 56 з 60. Модель не перенавчається, а недонавчена й обмежена своєю ємністю. Pretrained ResNet18 перенавчається: train loss падає до $0{,}13$, validation loss має мінімум $0{,}49$ на 12-й епосі й далі не покращується. У ResNet18 з нуля validation loss перші 25 епох стрибає від $0{,}5$ до $1{,}2$ і вирівнюється лише після зменшення learning rate.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/cnn_confusion_matrices.png}
+\caption{Confusion matrix на test. Колір~--- частка рядка, числа~--- кількість зображень}\label{fig:cnncm}
+\end{figure}
+
+Обом мережам найкраще даються гладкі круглі галактики і видимі з ребра, F1 від $0{,}87$ до $0{,}93$ (рис.~\ref{fig:cnncm}). Найважчий клас~--- збурені галактики, F1 $0{,}36$ у CNN і $0{,}47$ у ResNet18: їх часто плутають з розкиданими спіралями. Друга типова помилка~--- тісні спіралі без бару, віднесені до розкиданих (72 і 53 зображення). Ці мітки походять із голосування волонтерів, і межа між класами там поступова, а не чітка.
+
+\subsection{Вплив обсягу тренувальних даних}
+
+Обидві основні моделі навчено ще на $10\%$, $25\%$ і $50\%$ train зі стратифікацією. Validation, test і налаштування ті самі.
+
+\begin{table}[ht]
+\centering
+\footnotesize
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Зображень у train & 1\,241 & 3\,103 & 6\,207 & 12\,415 \\
+\midrule
+CNN з нуля & 0{,}486 & 0{,}636 & 0{,}721 & 0{,}763 \\
+ResNet18 pretrained & 0{,}672 & 0{,}748 & 0{,}778 & 0{,}811 \\
+Різниця & 0{,}186 & 0{,}112 & 0{,}056 & 0{,}048 \\
+\bottomrule
+\end{tabular}
+\caption{Test macro-F1 залежно від обсягу train}\label{tab:size}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.8\textwidth]{figures/cnn_data_size.png}
+\caption{Test macro-F1 залежно від кількості зображень у train}\label{fig:size}
+\end{figure}
+
+Що менше даних, то більша перевага pretrained моделі (табл.~\ref{tab:size}, рис.~\ref{fig:size}): на $10\%$ train~--- $0{,}19$ macro-F1, на повному~--- $0{,}05$. Pretrained ResNet18 на чверті даних майже наздоганяє просту CNN, навчену на всіх, а на половині вже її обганяє. Застереження: максимум епох однаковий для всіх обсягів, тож на малих підвибірках мережа робить менше кроків. CNN з нуля на всіх частках досягає найкращої епохи наприкінці, тобто їй бракувало і даних, і кроків. Pretrained моделі вистачає 11–17 епох на будь-якому обсязі.
+
+\section{Рекурентні мережі для класифікації текстів}
+
+\subsection{Передобробка}
+
+Використано анотації arXiv з лабораторної №\,2~\cite{arxivapi}: \texttt{astro-ph}, \texttt{hep-ph}, \texttt{cond-mat}, по 1\,200 статей. Test той самий, що в лабораторній №\,2, $20\%$; з train ще $15\%$ відкладено як validation. Виходить 2\,448, 432 і 720 текстів.
+
+Текст переведено в нижній регістр, прибрано формули, LaTeX-команди і посилання. Токени~--- послідовності латинських літер. Стоп-слова не видалялися: для рекурентної мережі вони частина послідовності. Словник побудовано лише з train зі слів, що трапились щонайменше двічі: 10\,714 індексів разом із \texttt{<pad>}~$=0$ і \texttt{<unk>}~$=1$. Кожен текст перетворено на індекси й доведено до довжини 256: довші обрізано ($9{,}4\%$ анотацій), коротші доповнено нулями. Медіанна довжина~--- 172 токени. Частка \texttt{<unk>} серед токенів test~--- $3{,}2\%$.
+
+\subsection{Модель і GloVe}
+
+Модель: Embedding розмірності 100~$\to$~двонаправлений LSTM~\cite{lstm} по 128 нейронів у кожному напрямку~$\to$~конкатенація останніх станів обох напрямків~$\to$~dropout~$0{,}4$~$\to$~лінійний шар на 3 класи, разом 1,3~млн параметрів. Padding не подається в LSTM: \texttt{pack\_padded\_sequence} обробляє кожну послідовність лише до її справжньої довжини. Навчання: AdamW, learning rate $2\cdot10^{-3}$, батч 64, gradient clipping 1, максимум 30 епох, early stopping із \texttt{patience}~$=5$.
+
+Порівнюються три ініціалізації Embedding, кожна з п’ятьма seeds: випадкові вектори, що навчаються; вектори GloVe 6B 100d~\cite{glove}, що донавчаються; вектори GloVe, заморожені. Випадкові вектори мають той самий масштаб, що й GloVe: компоненти з $N(0,\sigma)$, $\sigma=0{,}504$. Слова, яких немає в GloVe, теж отримують випадкові вектори. Варіанти відрізняються лише змістом початкових векторів.
+
+GloVe навчено на Вікіпедії та новинах. Він покриває $87{,}5\%$ слів нашого словника і $98{,}6\%$ токенів train. Відсутні саме спеціальні терміни: \texttt{smeft}, \texttt{leptogenesis}, \texttt{tetraquark}, \texttt{altermagnetic}, \texttt{blazars}. Наявні терміни GloVe розуміє лише приблизно: серед найближчих до \texttt{galaxy}~--- \texttt{jupiter} і \texttt{andromeda}, до \texttt{quark}~--- \texttt{antimatter} і \texttt{elf}.
+
+\subsection{Результати}
+
+\begin{table}[ht]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+ & Випадкові & GloVe, донавчання & GloVe, заморожені \\
+\midrule
+test macro-F1, середнє $\pm$ std & $0{,}931\pm0{,}011$ & $\mathbf{0{,}943\pm0{,}004}$ & $0{,}923\pm0{,}009$ \\
+діапазон по seeds & 0{,}920–0{,}947 & 0{,}938–0{,}947 & 0{,}911–0{,}935 \\
+val accuracy після 1-ї епохи & 0{,}49 & \textbf{0{,}73} & 0{,}63 \\
+найкраща епоха, середнє & 10{,}2 & \textbf{8{,}8} & 15{,}2 \\
+мінімальний validation loss & 0{,}217 & \textbf{0{,}144} & 0{,}215 \\
+\bottomrule
+\end{tabular}
+\caption{BiLSTM з різною ініціалізацією Embedding, 5 seeds}\label{tab:text}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/text_learning_curves.png}
+\caption{Learning curves BiLSTM, по п’ять seeds на варіант. Точка~--- найкраща епоха}\label{fig:textcurves}
+\end{figure}
+
+GloVe з донавчанням найкращий: macro-F1 $0{,}943$ проти $0{,}931$ у випадкових embeddings (табл.~\ref{tab:text}). Найгірший seed GloVe, $0{,}938$, кращий за середнє випадкових. GloVe дає мережі старт: після першої епохи validation accuracy $0{,}73$ проти $0{,}49$. Випадкові вектори ще нічого не означають, і LSTM спершу нема з чим працювати. Мінімум validation loss GloVe досягає раніше і він нижчий ($0{,}144$ проти $0{,}217$). Розкид між seeds майже втричі менший, а криві validation loss з випадковими embeddings стрибають сильніше (рис.~\ref{fig:textcurves}). Обидва варіанти після 8–13 епох починають перенавчатися: train loss прямує до нуля, validation loss росте, і early stopping зупиняє навчання.
+
+Заморожені GloVe навчаються повільніше й дають найнижчу якість, $0{,}923$. Їхні криві train і validation майже збігаються: 1,07~млн параметрів embeddings не навчаються, і перенавчатися менше чому. Але без донавчання неточні для фізики вектори не виправляються, а відсутні терміни лишаються випадковими. GloVe корисний як початкова точка, але його треба донавчати.
+
+Усі три BiLSTM поступаються Naive Bayes на TF-IDF з лабораторної №\,2, $0{,}972$. Тема статті визначається наявністю ключових слів, і для цього досить «мішка слів». Порядок слів, який читає LSTM, тут майже нічого не додає, а 2\,448 текстів замало для мережі з 1,3~млн параметрів.
+
+\section{Висновки}
+
+MLP на HTRU2 навчається за секунди без перенавчання і дає macro-F1 $0{,}939\pm0{,}004$~--- на рівні класичних моделей лабораторної №\,1, але не краще за random forest ($0{,}941$). Вісім моментів уже інформативні, і якість обмежують дані. Надмірна мережа без регуляризації показала класичне перенавчання: validation loss після 12-ї епохи зріс у $5{,}5$ раза, а train loss прямував до нуля.
+
+На Galaxy10 DECaLS pretrained ResNet18 найкраща, macro-F1 $0{,}811$ проти $0{,}763$ у простої CNN з нуля. Контрольна ResNet18 з нуля ($0{,}798$) показала, що більшу частину різниці дає архітектура, а попереднє навчання передусім пришвидшує збіжність: $95\%$ якості за 5 епох замість 22–36. Перевага pretrained моделі зростає, коли даних мало: на $10\%$ train~--- $0{,}19$ macro-F1. Найважчі класи~--- збурені галактики і межа між тісними й розкиданими спіралями, де нечіткі вже мітки волонтерів.
+
+На анотаціях arXiv BiLSTM з GloVe, що донавчаються, краща за BiLSTM з випадковими embeddings: $0{,}943\pm0{,}004$ проти $0{,}931\pm0{,}011$. Вона швидше стартує і стабільніша між seeds. Заморожені GloVe гірші ($0{,}923$): вектори з загальних текстів неточні для фізичних термінів. Усі BiLSTM поступаються Naive Bayes на TF-IDF ($0{,}972$): для визначення теми досить ключових слів.
+
+Нейронні мережі не завжди кращі за класичні алгоритми. На таблиці з кількома добрими ознаками і на коротких текстах, де вирішують ключові слова, вони не перевершили random forest і Naive Bayes. Там, де ознаки треба вивчити з сирих даних, як із пікселів, згорткова мережа незамінна, а попередньо навчена модель дає найбільший виграш саме тоді, коли власних даних мало.
+
+\begin{thebibliography}{99}
+\bibitem{lyondata} Lyon R.~J. HTRU2 [Dataset]. UCI Machine Learning Repository, 2015. \url{https://doi.org/10.24432/C5DK6R}
+\bibitem{galaxy10} Leung H.~W., Bovy J. Galaxy10 DECaLS Dataset. astroNN. \url{https://astronn.readthedocs.io/en/latest/galaxy10.html}
+\bibitem{walmsley} Walmsley M. et al. Galaxy Zoo DECaLS: Detailed visual morphology measurements from volunteers and deep learning for 314\,000 galaxies. Monthly Notices of the Royal Astronomical Society. 2022. Vol.~509, no.~3. P.~3966--3988.
+\bibitem{arxivapi} arXiv API User’s Manual. \url{https://info.arxiv.org/help/api/}
+\bibitem{pytorch} Paszke A. et al. PyTorch: An Imperative Style, High-Performance Deep Learning Library. Advances in Neural Information Processing Systems 32. 2019. P.~8024--8035.
+\bibitem{resnet} He K., Zhang X., Ren S., Sun J. Deep Residual Learning for Image Recognition. Proceedings of the IEEE Conference on Computer Vision and Pattern Recognition. 2016. P.~770--778.
+\bibitem{imagenet} Deng J. et al. ImageNet: A Large-Scale Hierarchical Image Database. IEEE Conference on Computer Vision and Pattern Recognition. 2009. P.~248--255.
+\bibitem{batchnorm} Ioffe S., Szegedy C. Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift. Proceedings of the 32nd International Conference on Machine Learning. 2015. P.~448--456.
+\bibitem{dropout} Srivastava N. et al. Dropout: A Simple Way to Prevent Neural Networks from Overfitting. Journal of Machine Learning Research. 2014. Vol.~15. P.~1929--1958.
+\bibitem{adamw} Loshchilov I., Hutter F. Decoupled Weight Decay Regularization. International Conference on Learning Representations. 2019.
+\bibitem{lstm} Hochreiter S., Schmidhuber J. Long Short-Term Memory. Neural Computation. 1997. Vol.~9, no.~8. P.~1735--1780.
+\bibitem{glove} Pennington J., Socher R., Manning C.~D. GloVe: Global Vectors for Word Representation. Proceedings of the 2014 Conference on Empirical Methods in Natural Language Processing. 2014. P.~1532--1543.
+\end{thebibliography}
+
+\end{document}
