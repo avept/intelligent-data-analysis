@@ -1,0 +1,259 @@
+\input{preamble.tex}
+\begin{document}
+
+\begin{titlepage}
+\thispagestyle{empty}
+\begin{center}
+НАЦІОНАЛЬНИЙ ТЕХНІЧНИЙ УНІВЕРСИТЕТ УКРАЇНИ\\[0.35em]
+«КИЇВСЬКИЙ ПОЛІТЕХНІЧНИЙ ІНСТИТУТ\\
+імені Ігоря СІКОРСЬКОГО»\\[1.1em]
+Навчально-науковий фізико-технічний інститут\\
+Кафедра математичних методів захисту інформації
+\end{center}
+
+\vspace{2.4cm}
+\begin{center}
+{\large\bfseries ЗВІТ}\\[1em]
+з лабораторної роботи №\,4\\[0.9em]
+{\large\bfseries «Трансформери і моделі Hugging Face\\ для текстів і зображень»}
+\end{center}
+
+\vspace{2.2cm}
+\begin{flushright}
+\begin{minipage}{0.62\textwidth}
+Виконав:\\
+студент групи ФІ-62МН\\
+Мельник Євгеній
+\end{minipage}
+\end{flushright}
+
+\vfill
+\begin{center}
+Київ~---~2026
+\end{center}
+\end{titlepage}
+\setcounter{page}{2}
+
+\section{Мета роботи}
+
+Мета роботи~--- опанувати принципи побудови та навчання трансформерних моделей~\cite{transformer} на прикладі машинного перекладу і набути практичних навичок використання готових моделей Hugging Face~\cite{hf} для роботи з текстами й зображеннями.
+
+Файл \texttt{lab4\_transformers.ipynb} містить код, числові результати і графіки. Обчислення виконано на GPU NVIDIA RTX~4070~Ti, PyTorch~2.15~\cite{pytorch}, \texttt{transformers}~4.57, \texttt{diffusers}~0.35. Seeds зафіксовано.
+
+\section{Машинний переклад трансформером з нуля}
+
+\subsection{Дані і токенізація}
+
+Набір \texttt{ukr-eng} з manythings.org~\cite{tatoeba}~--- 160\,161 пара речень англійською й українською з проєкту Tatoeba. Речення короткі, медіана~--- 5 слів. На 106\,655 різних англійських речень у середньому припадає $1{,}5$ перекладу (варіанти «ти» і «ви», чоловічий і жіночий рід). Поділ зроблено за англійським реченням, щоб усі переклади одного речення потрапили в одну частину: інакше модель бачила б у train те саме речення з іншим перекладом. На test і validation відкладено по 2\,000 речень, у train лишилось 154\,184 пари.
+
+Для кожної мови навчено окремий BPE-токенізатор~\cite{bpe} на 8\,000 токенів, лише на train. Рідкісні слова розбиваються на відомі частини, наприклад \texttt{пу|ль|са|р.}, тож невідомих слів практично немає. Спеціальні токени: \texttt{[PAD]}, \texttt{[BOS]}, \texttt{[EOS]}, \texttt{[UNK]}.
+
+\subsection{Архітектура}
+
+Трансформер encoder–decoder~\cite{transformer} написаний вручну: з PyTorch взято лише \texttt{Linear}, \texttt{Embedding}, \texttt{LayerNorm} і \texttt{Dropout}. Основа~--- scaled dot-product attention
+\[
+\mathrm{Attention}(Q,K,V)=\mathrm{softmax}\!\left(\frac{QK^\top}{\sqrt{d_k}}\right)V,
+\]
+розбита на 8 голів по $d_k=32$. Маска padding забороняє увагу на \texttt{[PAD]}, а причинна маска в self-attention decoder забороняє дивитися на майбутні токени. Порядок слів задається синусоїдальним позиційним кодуванням. Шар encoder~--- self-attention і feed-forward $256\to1024\to256$; шар decoder~--- masked self-attention, cross-attention на виходи encoder і feed-forward. Кожен блок має residual-з’єднання і LayerNorm перед собою (pre-norm~\cite{prenorm}). По 3 шари в encoder і decoder, $d_{model}=256$, вихідний шар має спільні ваги з embeddings decoder; разом 9,6~млн параметрів.
+
+Навчання з teacher forcing: decoder отримує правильний переклад, зсунутий на один токен, і передбачає наступний на всіх позиціях одночасно. Втрати~--- cross-entropy з label smoothing $0{,}1$~\cite{labelsmooth}. AdamW, пік learning rate $7\cdot10^{-4}$ з warmup на 1\,000 кроків і косинусним згасанням, батч 128, 15 епох, обчислення в bfloat16. Переклад генерується жадібно.
+
+\subsection{Результати}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/mt_learning_curves.png}
+\caption{Learning curves трансформера і BLEU на validation}\label{fig:mtcurves}
+\end{figure}
+
+Навчання тривало 3,7 хвилини (рис.~\ref{fig:mtcurves}). Validation loss спадав до останньої епохи, BLEU на validation виріс з 11 після першої епохи до 57. Train loss наприкінці нижчий за validation ($1{,}98$ проти $2{,}47$), але validation loss не зростає, тобто сильного перенавчання немає.
+
+\begin{table}[ht]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Модель & BLEU & chrF & \makecell[r]{Збіг з першим\\еталоном, \%} & \makecell[r]{Збіг з будь-яким\\еталоном, \%} & \makecell[r]{Параметрів,\\млн} \\
+\midrule
+Наш трансформер & 50{,}5 & 66{,}1 & 30{,}0 & 35{,}3 & 9{,}6 \\
+Helsinki-NLP opus-mt-en-uk & \textbf{63{,}0} & \textbf{76{,}5} & \textbf{44{,}4} & \textbf{51{,}7} & 76{,}2 \\
+\bottomrule
+\end{tabular}
+\caption{Якість перекладу на 2\,000 реченнях test}\label{tab:mt}
+\end{table}
+
+Якість на test оцінено метриками BLEU~\cite{bleu} і chrF~\cite{chrf} бібліотеки \texttt{sacrebleu}~\cite{sacrebleu} (табл.~\ref{tab:mt}). BLEU рахує збіг послідовностей слів, chrF~--- послідовностей символів; для української з її закінченнями chrF точніший, бо слово з неправильним відмінком у ньому зараховується частково. Наша модель досягає BLEU $50{,}5$ і chrF $66{,}1$; на третині речень переклад дослівно збігається з одним з еталонів. Типові помилки граматичні: вид дієслова («Я тебе ніколи не зрозумів» замість «не розумів»), відмінок.
+
+Для порівняння взято готову модель opus-mt-en-uk~\cite{opusmt}, навчену на мільйонах пар корпусу OPUS. Вона краща на 12,6 пункту BLEU. Два застереження: OPUS включає Tatoeba, тож opus-mt могла бачити речення нашого test, а наша модель навчена саме на стилі Tatoeba, що допомагає їй збігатися з еталоном. Opus-mt теж помиляється: ідіому \emph{Don’t fix it if it ain’t broke} вона переклала російською.
+
+\begin{table}[ht]
+\centering
+\footnotesize
+\begin{tabular}{@{}p{0.31\textwidth}p{0.31\textwidth}p{0.31\textwidth}@{}}
+\toprule
+Англійською & Наш трансформер & Helsinki opus-mt \\
+\midrule
+I like to read books in the evening. & Я люблю читати книжки ввечері. & Я люблю читати ввечері книжки. \\
+Where is the nearest train station? & Де найближча залізнична станція? & Де найближча залізнична станція? \\
+My brother works as a doctor in Kyiv. & Мій брат працює в Кіотовій Китої в Кіото. & Мій брат працює лікарем у Києві. \\
+Astronomers discovered a new pulsar in our galaxy. & Залізони відкривають новий пульт у нашій мілі. & Астрономи відкрили у нашій галактиці новий пульсар. \\
+\bottomrule
+\end{tabular}
+\caption{Переклад власних речень, яких немає в наборі}\label{tab:custom}
+\end{table}
+
+На власних реченнях різниця помітніша (табл.~\ref{tab:custom}). Побутові фрази наша модель перекладає правильно, але слова, яких у Tatoeba немає або які рідкісні (\emph{Kyiv}, \emph{astronomers}, \emph{pulsar}), замінює схожими за написанням («Кіото», «пульт»). Вона знає лише лексику свого набору.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.72\textwidth]{figures/mt_cross_attention.png}
+\caption{Cross-attention останнього шару decoder для речення \emph{I like to read books in the evening}}\label{fig:attn}
+\end{figure}
+
+Карта cross-attention (рис.~\ref{fig:attn}) показує, що модель без жодної розмітки вивчила вирівнювання слів: «читати» дивиться на \emph{read}, «книжки»~--- на \emph{books}, «люблю»~--- на \emph{like}, а «ввечері»~--- одночасно на \emph{in} і \emph{evening}, бо одне українське слово передає три англійські.
+
+\section{Текстові моделі Hugging Face}
+
+\subsection{Pipeline для української мови}
+
+\texttt{pipeline} бібліотеки \texttt{transformers}~\cite{hf} поєднує токенізатор, модель і постобробку в один виклик. У \texttt{transformers}~5 завдання \texttt{summarization} і \texttt{translation} з pipeline прибрано, тому використано версію 4.57. Для кожного завдання взято модель, що підтримує українську (табл.~\ref{tab:pipelines}).
+
+\begin{table}[ht]
+\centering
+\footnotesize
+\begin{tabular}{@{}p{0.2\textwidth}p{0.75\textwidth}@{}}
+\toprule
+Завдання і модель & Вхід і результат \\
+\midrule
+zero-shot classification, mDeBERTa-v3 XNLI~\cite{mdeberta,xnli} &
+«Українські підприємства у третьому кварталі збільшили експорт зерна та металу, а прибутки банків зросли на чверть.» $\to$ \textbf{економіка $0{,}93$}, політика $0{,}05$. \newline
+«Національний банк України підвищив облікову ставку до 15,5\% річних, щоб стримати інфляцію та підтримати курс гривні.» $\to$ \textbf{політика $0{,}92$}, економіка $0{,}07$. \\
+\addlinespace
+summarization, mT5 XLSum~\cite{mt5,xlsum} &
+Новина з 4 речень про відкриття пульсара за допомогою машинного навчання $\to$ «Науковці виявили новий пульсар, який випромінює радіоімпульси.» \\
+\addlinespace
+translation, opus-mt-en-uk~\cite{opusmt} &
+\emph{The high-redshift UV luminosity function provides important insights into the evolution of early galaxies.} $\to$ «Функція високочервоного зсуву світності УФ дає важливе уявлення про еволюцію ранніх галактик.» \\
+\bottomrule
+\end{tabular}
+\caption{Приклади роботи pipeline}\label{tab:pipelines}
+\end{table}
+
+Zero-shot classification~\cite{zeroshot} підставляє кожну мітку в гіпотезу «Цей текст про \{мітка\}.» і оцінює моделлю natural language inference, чи випливає гіпотеза з тексту, тому мітки можна задавати довільно. Текст про експорт модель упевнено віднесла до економіки, а новину про облікову ставку~--- до політики: монетарна \emph{політика}, центральний банк і держава для моделі NLI є сильними ознаками політики. Результат zero-shot класифікації залежить від формулювання міток, і перед практичним застосуванням його треба перевіряти на розмічених прикладах. Summarization дала граматичне абстрактивне речення, але втратила деталі: машинне навчання, частоту обертання й відстань. Переклад наукового речення загалом правильний, але термін \emph{high-redshift UV luminosity function} передано дослівно і неграмотно.
+
+\subsection{Донавчання SciBERT на анотаціях arXiv}
+
+Використано набір з лабораторної №\,2~\cite{arxivapi}: 3\,600 анотацій, по 1\,200 з \texttt{astro-ph}, \texttt{hep-ph}, \texttt{cond-mat}, той самий поділ (test~--- ті самі 720 анотацій). Для контролю Naive Bayes з TF-IDF, найкращу модель лабораторної №\,2, відтворено з тими самими параметрами; ноутбук перевіряє, що його macro-F1 на test збігається з результатом лабораторної №\,2 ($0{,}9722$). З train ще $15\%$ відкладено як validation.
+
+SciBERT~\cite{scibert}~--- BERT-base~\cite{bert}, попередньо навчений на 1,14~млн наукових статей, зі словником з наукових текстів. Анотації обрізано до 320 токенів (медіана~--- 243). Виконано повне донавчання: поверх токена \texttt{[CLS]} додано лінійний класифікатор на 3 класи, навчаються всі 110~млн параметрів. AdamW, learning rate $3\cdot10^{-5}$ з warmup і лінійним згасанням, батч 16, 3 епохи, три seeds.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.8\textwidth]{figures/scibert_learning_curves.png}
+\caption{Донавчання SciBERT, seed 0}\label{fig:bertcurves}
+\end{figure}
+
+Донавчання займає 48 секунд. Validation accuracy вже після першої епохи $0{,}97$ (рис.~\ref{fig:bertcurves}): модель уже розуміє наукові тексти, і потрібно лише підлаштувати класифікатор і верхні шари. Далі validation loss коливається між $0{,}05$ і $0{,}13$, тож більше 2–3 епох не потрібно.
+
+\begin{table}[ht]
+\centering
+\footnotesize
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Модель & test macro-F1 & test accuracy & Помилок з 720 \\
+\midrule
+Naive Bayes + TF-IDF (лаб. №\,2) & 0{,}9722 & 0{,}9722 & 20 \\
+BiLSTM + GloVe (лаб. №\,3, 5 seeds) & $0{,}9427\pm0{,}0042$ & --- & --- \\
+SciBERT fine-tuning (3 seeds) & $\mathbf{0{,}9736\pm0{,}0037}$ & \textbf{0{,}9736} & \textbf{19} \\
+\bottomrule
+\end{tabular}
+\caption{Класифікація анотацій arXiv на тому самому test}\label{tab:bert}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/scibert_vs_nb_confusion.png}
+\caption{Confusion matrix Naive Bayes і SciBERT (seed 0) на test}\label{fig:bertcm}
+\end{figure}
+
+SciBERT дає macro-F1 $0{,}974\pm0{,}004$, від $0{,}971$ до $0{,}978$ залежно від seed (табл.~\ref{tab:bert}). Це на рівні Naive Bayes ($0{,}972$): найкращий seed робить 16 помилок проти 20, у середньому~--- 19, різниця менша за розкид між seeds. Обидві моделі значно кращі за BiLSTM з GloVe з лабораторної №\,3, яка навчалась з нуля на 2\,448 текстах. 11 з 16 помилок SciBERT робить і Naive Bayes (рис.~\ref{fig:bertcm}). Це статті на межі тем: нейтрино в наднових, темна матерія в подвійних пульсарах, обмеження на MACHO з карликових галактик. Автори віднесли їх до \texttt{hep-ph}, а лексика в них астрофізична. Тема анотації визначається ключовими словами, тому TF-IDF з Naive Bayes, що навчається за секунду, не поступається трансформеру на 110~млн параметрів.
+
+\section{Робота із зображеннями}
+
+\subsection{Image-to-Image зі Stable Diffusion XL Turbo}
+
+Вхідне зображення~--- спіральна галактика з Galaxy10 DECaLS~\cite{galaxy10} (лабораторна №\,3), збільшена до $512\times512$. Модель \texttt{stabilityai/sdxl-turbo}~--- SDXL~\cite{sdxl}, дистильована так, щоб генерувати за 1–4 кроки~\cite{sdxlturbo}. Image-to-image~\cite{sdedit} кодує зображення в латентний простір VAE, додає шум і знімає його дифузійною моделлю, керуючись текстом. Параметр strength задає, скільки шуму додати: що він більший, то менше лишається від вхідного зображення. Використано 4 кроки, \texttt{guidance\_scale}~$=0$ і фіксований seed; 6 зображень генеруються за $1{,}8$~с.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/img2img.png}
+\caption{Image-to-Image: вхідне зображення і результати для трьох запитів і двох значень strength}\label{fig:img2img}
+\end{figure}
+
+Запити (рис.~\ref{fig:img2img}): \emph{a watercolor painting of a spiral galaxy, soft brush strokes on textured paper}; \emph{latte art in a white ceramic coffee cup, top view, warm cafe photo}; \emph{a hurricane seen from orbit, satellite photo of swirling clouds over a dark blue ocean}. При strength~$=0{,}5$ зберігаються композиція і палітра вхідного зображення: акварельна галактика повторює вхідну, ураган закручений так само, як рукави, а кава в чашці сіра й холодна, як вхідний знімок. При strength~$=0{,}75$ модель вільніше слідує запиту: в акварелі з’являються мазки й рожеві туманності, кава стає теплою коричневою з візерунком «розетка», ураган~--- реалістичним знімком. Від вхідного зображення лишаються положення центру і закрученість.
+
+\subsection{Ознаки DINOv2}
+
+Лабораторна №\,2 не містила зображень, тому взято 10 зображень Galaxy10 з лабораторної №\,3: по два з п’яти візуально різних класів (рис.~\ref{fig:dinoimg}). DINOv2~\cite{dinov2}~--- vision transformer~\cite{vit}, навчений самоконтролем на 142~млн зображень без міток. Вектор ознак~--- вихід токена \texttt{[CLS]} після фінальної LayerNorm, 768 чисел. Після L2-нормування $\hat v=v/\lVert v\rVert$ евклідова відстань пов’язана з косинусною подібністю: $\lVert\hat a-\hat b\rVert^2=2-2\cos(a,b)$, тож вона лежить від 0 (однаковий напрямок) до 2.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/dino_images.png}
+\caption{10 зображень Galaxy10, по два з п’яти класів}\label{fig:dinoimg}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.75\textwidth]{figures/dino_distances.png}
+\caption{Попарні евклідові відстані між L2-нормованими ознаками DINOv2}\label{fig:dinodist}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/dino_pairs.png}
+\caption{Найближча і найвіддаленіша пари зображень}\label{fig:dinopairs}
+\end{figure}
+
+Найближча пара~--- дві гладкі круглі галактики 1 і 2, $d=0{,}280$ (рис.~\ref{fig:dinodist},~\ref{fig:dinopairs}): обидві~--- жовтуваті розмиті плями на темному тлі. Найвіддаленіша~--- кругла галактика 2 і видима з ребра 3, $d=0{,}857$: маленька жовта пляма проти великої витягнутої блакитної смуги. Обидва результати узгоджуються з візуальним сприйняттям.
+
+Проте морфологічних класів DINOv2 не розрізняє: лише у 2 з 10 зображень найближчий сусід з того самого класу, а середня відстань всередині класу ($0{,}46$) ненабагато менша, ніж між класами ($0{,}56$). Спіраль з баром 10 найближча до спіралі без бару 5, а друга галактика з ребра 4 ближча до спіралі 9, ніж до галактики з ребра 3. DINOv2 навчена на звичайних фотографіях і кодує колір, розмір, яскравість і загальну форму. Ознаки, що визначають класи Galaxy10~--- наявність бару, закрученість рукавів,~--- займають кілька пікселів зображення $128\times128$. Щоб розрізняти класи, на ознаках DINOv2 треба навчити класифікатор.
+
+\section{Висновки}
+
+Трансформер encoder–decoder з 9,6~млн параметрів, написаний з нуля, за 4 хвилини навчання на 154 тис. парах речень перекладає короткі англійські речення українською з BLEU $50{,}5$ і chrF $66{,}1$. Cross-attention без розмітки вивчив вирівнювання слів. Готова opus-mt краща (BLEU $63{,}0$) і, на відміну від нашої моделі, перекладає речення поза лексикою Tatoeba.
+
+Pipeline Hugging Face дають готові моделі для української в одному рядку коду, але не безпомилкові: zero-shot класифікація віднесла новину про облікову ставку до політики, summarization втрачає деталі, переклад плутає наукові терміни.
+
+Повне донавчання SciBERT за 48 секунд дає macro-F1 $0{,}974\pm0{,}004$ на тому самому test, що й у лабораторній №\,2. Це на рівні Naive Bayes з TF-IDF ($0{,}972$) і на 3 пункти краще за BiLSTM з GloVe з лабораторної №\,3. Попереднє навчання на наукових текстах дає трансформеру найкращу якість за 1–2 проходи по даних, але для задачі, яку вирішують ключові слова, простий TF-IDF не гірший.
+
+SDXL Turbo перетворює знімок галактики за текстовим описом за частку секунди, а strength керує балансом між збереженням вхідного зображення і слідуванням запиту. Ознаки DINOv2 без навчання відображають візуальну схожість зображень, але морфологічні класи галактик за ними не розрізняються: для тонких астрономічних ознак потрібне навчання на розмічених даних.
+
+\begin{thebibliography}{99}
+\bibitem{transformer} Vaswani A. et al. Attention Is All You Need. Advances in Neural Information Processing Systems 30. 2017. P.~5998--6008.
+\bibitem{hf} Wolf T. et al. Transformers: State-of-the-Art Natural Language Processing. Proceedings of the 2020 Conference on Empirical Methods in Natural Language Processing: System Demonstrations. 2020. P.~38--45.
+\bibitem{pytorch} Paszke A. et al. PyTorch: An Imperative Style, High-Performance Deep Learning Library. Advances in Neural Information Processing Systems 32. 2019. P.~8024--8035.
+\bibitem{tatoeba} Tatoeba: collection of sentences and translations. \url{https://tatoeba.org}; набір ukr-eng: \url{https://www.manythings.org/anki/}
+\bibitem{bpe} Sennrich R., Haddow B., Birch A. Neural Machine Translation of Rare Words with Subword Units. Proceedings of the 54th Annual Meeting of the Association for Computational Linguistics. 2016. P.~1715--1725.
+\bibitem{prenorm} Xiong R. et al. On Layer Normalization in the Transformer Architecture. Proceedings of the 37th International Conference on Machine Learning. 2020. P.~10524--10533.
+\bibitem{labelsmooth} Szegedy C. et al. Rethinking the Inception Architecture for Computer Vision. Proceedings of the IEEE Conference on Computer Vision and Pattern Recognition. 2016. P.~2818--2826.
+\bibitem{bleu} Papineni K. et al. BLEU: a Method for Automatic Evaluation of Machine Translation. Proceedings of the 40th Annual Meeting of the Association for Computational Linguistics. 2002. P.~311--318.
+\bibitem{chrf} Popović M. chrF: character n-gram F-score for automatic MT evaluation. Proceedings of the Tenth Workshop on Statistical Machine Translation. 2015. P.~392--395.
+\bibitem{sacrebleu} Post M. A Call for Clarity in Reporting BLEU Scores. Proceedings of the Third Conference on Machine Translation. 2018. P.~186--191.
+\bibitem{opusmt} Tiedemann J., Thottingal S. OPUS-MT~--- Building open translation services for the World. Proceedings of the 22nd Annual Conference of the European Association for Machine Translation. 2020. P.~479--480.
+\bibitem{mdeberta} He P., Gao J., Chen W. DeBERTaV3: Improving DeBERTa using ELECTRA-Style Pre-Training with Gradient-Disentangled Embedding Sharing. International Conference on Learning Representations. 2023.
+\bibitem{xnli} Conneau A. et al. XNLI: Evaluating Cross-lingual Sentence Representations. Proceedings of the 2018 Conference on Empirical Methods in Natural Language Processing. 2018. P.~2475--2485.
+\bibitem{zeroshot} Yin W., Hay J., Roth D. Benchmarking Zero-shot Text Classification: Datasets, Evaluation and Entailment Approach. Proceedings of EMNLP-IJCNLP. 2019. P.~3914--3923.
+\bibitem{xlsum} Hasan T. et al. XL-Sum: Large-Scale Multilingual Abstractive Summarization for 44 Languages. Findings of the Association for Computational Linguistics: ACL-IJCNLP 2021. 2021. P.~4693--4703.
+\bibitem{mt5} Xue L. et al. mT5: A Massively Multilingual Pre-trained Text-to-Text Transformer. Proceedings of NAACL-HLT. 2021. P.~483--498.
+\bibitem{bert} Devlin J. et al. BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding. Proceedings of NAACL-HLT. 2019. P.~4171--4186.
+\bibitem{scibert} Beltagy I., Lo K., Cohan A. SciBERT: A Pretrained Language Model for Scientific Text. Proceedings of EMNLP-IJCNLP. 2019. P.~3615--3620.
+\bibitem{arxivapi} arXiv API User’s Manual. \url{https://info.arxiv.org/help/api/}
+\bibitem{sdxl} Podell D. et al. SDXL: Improving Latent Diffusion Models for High-Resolution Image Synthesis. International Conference on Learning Representations. 2024.
+\bibitem{sdxlturbo} Sauer A. et al. Adversarial Diffusion Distillation. European Conference on Computer Vision. 2024.
+\bibitem{sdedit} Meng C. et al. SDEdit: Guided Image Synthesis and Editing with Stochastic Differential Equations. International Conference on Learning Representations. 2022.
+\bibitem{galaxy10} Leung H.~W., Bovy J. Galaxy10 DECaLS Dataset. astroNN. \url{https://astronn.readthedocs.io/en/latest/galaxy10.html}
+\bibitem{dinov2} Oquab M. et al. DINOv2: Learning Robust Visual Features without Supervision. Transactions on Machine Learning Research. 2024.
+\bibitem{vit} Dosovitskiy A. et al. An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale. International Conference on Learning Representations. 2021.
+\end{thebibliography}
+\end{document}
